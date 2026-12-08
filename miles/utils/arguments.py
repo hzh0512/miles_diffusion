@@ -567,6 +567,30 @@ def get_miles_extra_args_provider(add_custom_arguments=None):
                 "one per bucket, normalized to probabilities. Unset draws uniformly.",
             )
             parser.add_argument(
+                "--diffusion-num-frames-strategy-path",
+                type=str,
+                default=None,
+                help="Dotted path to `fn(args, sample, seed) -> num_frames`, called once per prompt group after "
+                "the resolution draw (so it can read sample.height / width), so every request of that group "
+                "renders one video length. Unset, the run stays at --diffusion-output-num-frames. "
+                "miles.rollout.resolution_strategy_hub.weighted_num_frames draws --diffusion-num-frames-buckets; "
+                "eval keeps the fixed length.",
+            )
+            parser.add_argument(
+                "--diffusion-num-frames-buckets",
+                type=str,
+                default=None,
+                help="Candidate frame counts for miles.rollout.resolution_strategy_hub.weighted_num_frames, e.g. "
+                "'96,120,192'. The model family checks each (h3: 4 to 15 s at 24 fps).",
+            )
+            parser.add_argument(
+                "--diffusion-num-frames-weights",
+                type=str,
+                default=None,
+                help="Optional draw weights for --diffusion-num-frames-buckets, e.g. '2,1,1'; one per bucket, "
+                "normalized to probabilities. Unset draws uniformly.",
+            )
+            parser.add_argument(
                 "--diffusion-log-prob-no-const",
                 action="store_true",
                 default=False,
@@ -2471,6 +2495,55 @@ def _validate_mixed_resolution_microbatch(args, conversion_fn) -> None:
         )
 
 
+def validate_num_frames_strategy(args, cfg_cls) -> None:
+    """Validate mixed-length args and derive ``diffusion_num_frames_bucket_list`` / ``_weights``."""
+    args.diffusion_num_frames_bucket_list = ()
+    args.diffusion_num_frames_bucket_weights = None
+    if args.diffusion_num_frames_strategy_path is None:
+        if args.diffusion_num_frames_buckets is not None or args.diffusion_num_frames_weights is not None:
+            raise ValueError(
+                "--diffusion-num-frames-buckets / --diffusion-num-frames-weights are read by a num-frames strategy: "
+                "add --diffusion-num-frames-strategy-path miles.rollout.resolution_strategy_hub.weighted_num_frames"
+            )
+        return
+
+    from miles.ray.data_conversion_hub import conversion_labels_rollout_resolution, resolve_conversion
+    from miles.rollout.resolution_strategy_hub import (
+        parse_num_frames_buckets,
+        parse_num_frames_weights,
+        weighted_num_frames,
+    )
+    from miles.utils.misc import load_function
+
+    if not cfg_cls.supports_mixed_num_frames:
+        raise ValueError(
+            f"{cfg_cls.__name__} trains at one frame count (supports_mixed_num_frames=False); "
+            "drop --diffusion-num-frames-strategy-path and set --diffusion-output-num-frames."
+        )
+    conversion = resolve_conversion(args)
+    if not conversion_labels_rollout_resolution(conversion.fn):
+        raise ValueError(
+            f"--diffusion-num-frames-strategy-path has no effect through {conversion.where}: it does not label "
+            "train pairs with the frame count their sample was rendered at. Declare labelling with "
+            "@miles.ray.data_conversion_hub.labels_rollout_resolution."
+        )
+    _validate_mixed_resolution_microbatch(args, conversion.fn)
+
+    if args.diffusion_num_frames_buckets is not None:
+        buckets = parse_num_frames_buckets(args.diffusion_num_frames_buckets)
+        for num_frames in buckets:
+            cfg_cls.check_rollout_num_frames(num_frames, source="--diffusion-num-frames-buckets")
+        weights = parse_num_frames_weights(args.diffusion_num_frames_weights, len(buckets))
+        args.diffusion_num_frames_bucket_list = tuple(buckets)
+        args.diffusion_num_frames_bucket_weights = None if weights is None else tuple(weights)
+    elif load_function(args.diffusion_num_frames_strategy_path) is weighted_num_frames:
+        raise ValueError(
+            "miles.rollout.resolution_strategy_hub.weighted_num_frames needs --diffusion-num-frames-buckets"
+        )
+    elif args.diffusion_num_frames_weights is not None:
+        raise ValueError("--diffusion-num-frames-weights weights --diffusion-num-frames-buckets, which is unset")
+
+
 def validate_resolution_strategy(args, cfg_cls) -> None:
     """Validate mixed-resolution args and derive ``diffusion_resolution_bucket_list`` / ``_weights``."""
     args.diffusion_resolution_bucket_list = ()
@@ -2925,6 +2998,7 @@ def miles_validate_args(args):
 
     validate_dmd2_args(args)
     validate_resolution_strategy(args, cfg_cls)
+    validate_num_frames_strategy(args, cfg_cls)
 
     if args.n_samples_per_prompt == 1:
         args.grpo_std_normalization = False

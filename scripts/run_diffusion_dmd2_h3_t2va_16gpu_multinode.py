@@ -16,8 +16,8 @@ FastVideo/FastVideo-FastH3-4-step-Preview-v1-Dense-DataFree, released at step 10
     score_timestep_shift 2.4 on its own clock, documented as FastGen's shift 5 (12 / 5 = 2.4);
   * one rollout = 5 critic steps of 64 samples + 1 student step on the last 64 (FastH3's
     generator_update_interval 5 at global batch 64), so 1000 FastH3 steps = 200 rollouts.
-Deviations: 768p 16:9 only unless --resolution-buckets draws each sample's canvas from H3's (FastH3 mixes
-shapes). Both streams are distilled: the critic and the
+Deviations: 768p 16:9, 5 s only unless --resolution-buckets / --num-frames-buckets draw each sample's canvas
+and length (FastH3 mixes shapes). Both streams are distilled: the critic and the
 teacher score the audio on its own grid, shift 1.25, which pairs the two clocks as the rollout does
 (12 : 3 = 5 : 1.25), and the two streams' losses add with equal weight. The audio side has no
 reference recipe to follow and is not validated -- listen to the media.
@@ -111,9 +111,12 @@ class ScriptArgs(U.ExecuteTrainConfig):
     lora: bool = False
     # 5 s at H3's 24 fps
     num_frames: int = 120
-    # H3 canvases to draw one per sample, height first at short edge 768, e.g. "768x1344,1344x768,768x768" for
-    # 16:9, 9:16 and 1:1; empty renders every sample at 16:9. Eval stays at the recipe's 16:9 canvas.
+    # H3 canvases to draw one per sample, height first, e.g. "768x1344,1344x768,768x768" for 16:9, 9:16 and 1:1 at
+    # the verified short edge 768; empty renders every sample at 16:9. Eval stays at the recipe's 16:9 canvas.
     resolution_buckets: str = ""
+    # Frame counts at 24 fps to draw one per sample, apart from the canvas, e.g. "96,120,192" for 4, 5 and 8 s; empty
+    # renders every sample at --num-frames, as eval does. A sample's tokens grow with its length.
+    num_frames_buckets: str = ""
     data_dir: str = "/root/datasets"
     # "teacher" or "fasth3": render the eval prompts with that model instead of training.
     reference: str = ""
@@ -274,10 +277,17 @@ def execute(args: ScriptArgs, prompt_dir: str) -> None:
             if args.resolution_buckets
             else ""
         )
+        num_frames_args = (
+            "--diffusion-num-frames-strategy-path miles.rollout.resolution_strategy_hub.weighted_num_frames "
+            f"--diffusion-num-frames-buckets {args.num_frames_buckets} "
+            if args.num_frames_buckets
+            else ""
+        )
         mode_args = (
             f"--hf-checkpoint {MODEL} "
             f"{save_args}"
             f"{resolution_args}"
+            f"{num_frames_args}"
             f"--num-rollout {args.num_rollout} "
             f"{f'--eval-interval {args.eval_interval} ' if args.eval_interval > 0 else ''}"
             "--loss-type dmd2 "

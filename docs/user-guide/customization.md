@@ -183,6 +183,39 @@ size. Periodic evaluation during training uses a single resolution set by
   from the rollout's log-probability or x0 at each size listed in
   `--diffusion-resolution-buckets`.
 
+### `--diffusion-num-frames-strategy-path`
+
+Draw a video's length per prompt group during training, after its resolution. With no
+strategy, every sample renders at `--diffusion-output-num-frames`. The built-in draws
+from buckets:
+
+```bash
+--diffusion-num-frames-strategy-path miles.rollout.resolution_strategy_hub.weighted_num_frames \
+--diffusion-num-frames-buckets 96,120,192 \
+--diffusion-num-frames-weights 2,1,1    # optional; omit this line to draw buckets uniformly
+```
+
+```python
+def strategy(args, sample, seed) -> int:
+    # the resolution strategy has already drawn sample.height / sample.width, so a length can
+    # follow the canvas, e.g. a token budget: a square canvas may run longer than a wide one
+    ...
+```
+
+Every sample of a group renders at the one frame count drawn for it; evaluation stays at
+`--diffusion-output-num-frames`. The model family checks each count, at startup for a
+bucket and before the request for a custom strategy, and names it on the request
+(`check_rollout_num_frames` / `apply_rollout_num_frames`: `num_frames` by default,
+`target.duration_seconds` for H3, which takes 4 to 15 s at 24 fps). It must set
+`supports_mixed_num_frames = True`; `h3` does, with Flow-GRPO or DMD2. Train pairs carry
+the drawn count as `num_frames`, and the micro-batch rules above apply to it too. A
+decoded output of another length than the family's `rendered_num_frames` fails the
+rollout. Tokens, and so memory and step time, grow with a sample's length.
+
+`rollout/num_frames/<F>_reward_mean`, `train/log_prob_mean_abs_diff_frames_<F>` (Flow-GRPO)
+and `train/x0_mean_abs_diff_frames_<F>` (DMD2) report each length like the per-size keys, for
+the counts listed in `--diffusion-num-frames-buckets`.
+
 ***
 
 ## Reward

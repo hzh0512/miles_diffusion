@@ -12,7 +12,7 @@ import pytest
 
 from miles.backends.fsdp_utils.configs.h3 import H3TrainPipelineConfig, _warn_unverified_canvas
 from miles.backends.fsdp_utils.configs.train_pipeline_config import TrainPipelineConfig
-from miles.utils.arguments import validate_resolution_strategy
+from miles.utils.arguments import validate_num_frames_strategy, validate_resolution_strategy
 
 WEIGHTED_BUCKETS = "miles.rollout.resolution_strategy_hub.weighted_buckets"
 SDE_WINDOW = "miles.rollout.step_strategy_hub.sde_window"
@@ -350,3 +350,89 @@ def test_the_full_override_is_what_gets_checked():
 def test_the_expand_hook_is_checked_when_no_full_override_is_set():
     with pytest.raises(ValueError, match="does not label train pairs"):
         validate_resolution_strategy(_args(**{EXPAND_HOOK: NFT}), _MixedResolutionConfig)
+
+
+# ---------------------------------------------------------------------------
+# Mixed length: --diffusion-num-frames-strategy-path
+# ---------------------------------------------------------------------------
+
+WEIGHTED_NUM_FRAMES = "miles.rollout.resolution_strategy_hub.weighted_num_frames"
+
+
+def _length_args(**overrides):
+    values = dict(
+        diffusion_num_frames_strategy_path=WEIGHTED_NUM_FRAMES,
+        diffusion_num_frames_buckets="96,120,192",
+        diffusion_num_frames_weights=None,
+    )
+    values.update(overrides)
+    return _dmd2_args(**values)
+
+
+def test_h3_dmd2_takes_lengths_of_4_to_15_s():
+    args = _length_args(diffusion_num_frames_weights="2,1,1")
+
+    validate_num_frames_strategy(args, H3TrainPipelineConfig)
+
+    assert args.diffusion_num_frames_bucket_list == (96, 120, 192)
+    assert args.diffusion_num_frames_bucket_weights == (0.5, 0.25, 0.25)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "cfg_cls"),
+    [
+        # fixed length: nothing is checked, even on a family that cannot mix lengths
+        (dict(diffusion_num_frames_strategy_path=None, diffusion_num_frames_buckets=None), _FixedResolutionConfig),
+        # a custom strategy free to pick any length declares no buckets
+        (
+            dict(
+                diffusion_num_frames_strategy_path="miles.utils.misc.load_function", diffusion_num_frames_buckets=None
+            ),
+            H3TrainPipelineConfig,
+        ),
+    ],
+)
+def test_nothing_is_declared_without_length_buckets(overrides, cfg_cls):
+    args = _length_args(**overrides)
+
+    validate_num_frames_strategy(args, cfg_cls)
+
+    assert args.diffusion_num_frames_bucket_list == ()
+    assert args.diffusion_num_frames_bucket_weights is None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "cfg_cls", "match"),
+    [
+        (dict(), _MixedResolutionConfig, "supports_mixed_num_frames=False"),
+        (dict(diffusion_num_frames_buckets="120,361"), H3TrainPipelineConfig, "--diffusion-num-frames-buckets 361 is"),
+        (dict(diffusion_num_frames_weights="1,1"), H3TrainPipelineConfig, "one weight per bucket"),
+        (dict(diffusion_num_frames_buckets=None), H3TrainPipelineConfig, "weighted_num_frames needs"),
+        (
+            dict(
+                diffusion_num_frames_strategy_path="miles.utils.misc.load_function",
+                diffusion_num_frames_buckets=None,
+                diffusion_num_frames_weights="1,1",
+            ),
+            H3TrainPipelineConfig,
+            "which is unset",
+        ),
+        # buckets alone would otherwise be dropped without a word
+        (
+            dict(diffusion_num_frames_strategy_path=None),
+            H3TrainPipelineConfig,
+            "add --diffusion-num-frames-strategy-path",
+        ),
+        (dict(micro_batch_size=4), H3TrainPipelineConfig, "divide the 1 train pairs"),
+        (
+            dict(
+                custom_expand_samples_to_train_pairs_path="miles.ray.data_conversion_hub.nft.expand_samples_to_train_pairs"
+            ),
+            H3TrainPipelineConfig,
+            "does not label train pairs",
+        ),
+    ],
+)
+def test_lengths_training_cannot_replay_are_rejected(overrides, cfg_cls, match):
+    with pytest.raises(ValueError, match=match):
+        validate_num_frames_strategy(_length_args(**overrides), cfg_cls)

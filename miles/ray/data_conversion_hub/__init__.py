@@ -35,8 +35,20 @@ def rollout_resolution(sample: Any) -> tuple[int, int] | None:
     return (sample.height, sample.width)
 
 
+def rollout_shape_labels(sample: Any) -> dict[str, Any]:
+    """What a drawn sample's train pairs carry: ``resolution`` and ``num_frames``, each only when one was drawn."""
+    labels: dict[str, Any] = {}
+    resolution = rollout_resolution(sample)
+    if resolution is not None:
+        labels["resolution"] = resolution
+    if sample.num_frames is not None:
+        labels["num_frames"] = sample.num_frames
+    return labels
+
+
 def labels_rollout_resolution(convert: Callable[..., Any]) -> Callable[..., Any]:
-    """Mark a converter that writes ``resolution`` on labeled pairs; Flow-GRPO's also writes ``log_prob_rollout``."""
+    """Mark a converter that writes rollout_shape_labels on labeled pairs; Flow-GRPO's also writes
+    ``log_prob_rollout``."""
     setattr(convert, _LABELS_RESOLUTION, True)
     return convert
 

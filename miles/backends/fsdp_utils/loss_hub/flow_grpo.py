@@ -13,7 +13,7 @@ from miles.backends.fsdp_utils.loss_hub.types import DiffusionLossContext, Prepa
 from miles.backends.fsdp_utils.metrics import (
     record_prev_mean_diff_over_noise_std,
     record_rollout_train_abs_diff,
-    resolution_metric_key,
+    shape_metric_keys,
 )
 from miles.utils.metric_buffer import MetricBuffer
 from miles.utils.train_data_utils import stack_train_pair_field, stack_train_pair_rollout_debug
@@ -63,7 +63,9 @@ def flow_grpo_batch(
     sigma_max = stack_train_pair_field(batch, "sigma_max", device)
     log_prob_old = stack_train_pair_field(batch, "log_prob_old", device)
     log_prob_rollout = (
-        stack_train_pair_field(batch, "log_prob_rollout", device) if args.diffusion_resolution_bucket_list else None
+        stack_train_pair_field(batch, "log_prob_rollout", device)
+        if args.diffusion_resolution_bucket_list or args.diffusion_num_frames_bucket_list
+        else None
     )
     advantage = torch.tensor(
         [float(pair["advantage"]) for pair in batch],
@@ -309,10 +311,16 @@ def flow_grpo_loss_formula(
                 count=bsz,
             )
         # Compare against the original rollout log-prob because recompute can replace log_prob_old.
-        if batch[0].get("resolution") in args.diffusion_resolution_bucket_list:
-            key = resolution_metric_key("log_prob_mean_abs_diff", batch[0]["resolution"])
+        shape_keys = shape_metric_keys(
+            "log_prob_mean_abs_diff",
+            batch[0],
+            resolutions=args.diffusion_resolution_bucket_list,
+            num_frames=args.diffusion_num_frames_bucket_list,
+        )
+        if shape_keys:
             log_prob_rollout = _combine_streams(prepared.extras["log_prob_rollout"], stream_weights)
-            metrics.emit_mean(key, total=torch.abs(log_prob_new - log_prob_rollout).sum(), count=bsz)
+            for key in shape_keys:
+                metrics.emit_mean(key, total=torch.abs(log_prob_new - log_prob_rollout).sum(), count=bsz)
 
         # Every stream reports under the same keys: a mean over the streams' pairs or elements, a max over all.
         multi_stream = len(prepared.latents) > 1

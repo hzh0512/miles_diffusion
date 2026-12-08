@@ -19,7 +19,11 @@ from miles.rollout.base_types import RolloutFnEvalOutput, RolloutFnTrainOutput
 from miles.rollout.filter_hub.base_types import MetricGatherer, call_dynamic_filter
 from miles.utils.async_utils import run
 from miles.utils.diffusion_data import Dataset as DiffusionDataset
-from miles.utils.diffusion_rollout_response import RolloutImageResponseParserActor, read_generated_outputs
+from miles.utils.diffusion_rollout_response import (
+    RolloutImageResponseParserActor,
+    generated_output_num_frames,
+    read_generated_outputs,
+)
 from miles.utils.eval_config import EvalDatasetConfig
 from miles.utils.hash_utils import stable_hash
 from miles.utils.http_utils import post
@@ -129,6 +133,9 @@ class GenerateState(metaclass=SingletonMeta):
         )
         self.resolution_strategy_fn = (
             load_function(args.diffusion_resolution_strategy_path) if args.diffusion_resolution_strategy_path else None
+        )
+        self.num_frames_strategy_fn = (
+            load_function(args.diffusion_num_frames_strategy_path) if args.diffusion_num_frames_strategy_path else None
         )
         self.train_pipeline_config_cls = (
             load_function(args.train_pipeline_config_path) if args.train_pipeline_config_path else None
@@ -372,6 +379,8 @@ async def generate_and_rm_microgroup(
                     microgroup = await custom_generate_func(args, microgroup, sampling_params)
             else:
                 microgroup = await generate_microgroup(args, microgroup, sampling_params, evaluation=evaluation)
+    # Before any reward releases the decoded media; an engine that skips the decode leaves nothing to check.
+    check_generated_num_frames(microgroup, state.train_pipeline_config_cls)
 
     # for the rm that need the whole group, we will not do the rm here
     if args.group_rm:
@@ -416,6 +425,46 @@ def apply_resolution_strategy(
     return height, width
 
 
+def apply_num_frames_strategy(
+    args: Namespace,
+    group: list[Sample],
+    sampling_params: dict[str, Any],
+    *,
+    num_frames_strategy_fn: Callable[[Namespace, Sample, int], int],
+    train_pipeline_config_cls: type,
+    seed: int,
+) -> int:
+    """Draw one frame count for the prompt group and apply it to ``sampling_params`` and every sample.
+
+    Like apply_resolution_strategy: the family's config checks the count and writes it onto the request
+    (``check_rollout_num_frames`` / ``apply_rollout_num_frames``): num_frames by default, H3's
+    ``target.duration_seconds``.
+    """
+    # operator.index rejects floats like 120.5 while accepting numpy integers.
+    num_frames = operator.index(num_frames_strategy_fn(args, group[0], seed))
+    train_pipeline_config_cls.check_rollout_num_frames(
+        num_frames, source=f"num-frames strategy {num_frames_strategy_fn.__name__}"
+    )
+    train_pipeline_config_cls.apply_rollout_num_frames(sampling_params, num_frames)
+    for sample in group:
+        sample.num_frames = num_frames
+    return num_frames
+
+
+def check_generated_num_frames(microgroup: list[Sample], train_pipeline_config_cls: type) -> None:
+    """Fail if a sample came back with another frame count than its drawn ``num_frames`` renders to."""
+    for sample in microgroup:
+        if sample.num_frames is None or sample.generated_output is None:
+            continue
+        expected = train_pipeline_config_cls.rendered_num_frames(sample.num_frames)
+        rendered = generated_output_num_frames(sample.generated_output.shape)
+        if rendered != expected:
+            raise ValueError(
+                f"rollout returned {rendered} frames for a {sample.num_frames}-frame request, which renders "
+                f"{expected} (prompt {str(sample.prompt)[:60]!r}); the num-frames strategy and the engine disagree"
+            )
+
+
 async def generate_and_rm_group(
     args: Namespace, group: list[Sample], sampling_params: dict[str, Any], evaluation: bool = False
 ) -> list[Sample]:
@@ -437,6 +486,16 @@ async def generate_and_rm_group(
             resolution_strategy_fn=state.resolution_strategy_fn,
             train_pipeline_config_cls=state.train_pipeline_config_cls,
             seed=stable_hash("resolution", seed_base),
+        )
+    # After the resolution draw, so a frame-count strategy can read the group's canvas.
+    if not evaluation and state.num_frames_strategy_fn is not None:
+        apply_num_frames_strategy(
+            args,
+            group,
+            sampling_params,
+            num_frames_strategy_fn=state.num_frames_strategy_fn,
+            train_pipeline_config_cls=state.train_pipeline_config_cls,
+            seed=stable_hash("num_frames", seed_base),
         )
 
     tasks = []

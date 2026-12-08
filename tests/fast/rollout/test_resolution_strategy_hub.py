@@ -188,6 +188,7 @@ async def test_the_draw_is_seeded_apart_from_the_request(monkeypatch):
         semaphore=asyncio.Semaphore(1),
         dp_rank_context=contextlib.nullcontext,
         resolution_strategy_fn=strategy,
+        num_frames_strategy_fn=None,
         train_pipeline_config_cls=_Grid16,
     )
     monkeypatch.setattr(rollout_module, "GenerateState", lambda args: state)

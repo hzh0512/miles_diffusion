@@ -448,6 +448,7 @@ class FSDPTrainRayActor(TrainRayActor):
                     num_rollout_steps=self.args.diffusion_num_steps,
                     streams=(self.args.primary_stream, *self.args.forward_extra_streams),
                     resolutions=self.args.diffusion_resolution_bucket_list,
+                    num_frames=self.args.diffusion_num_frames_bucket_list,
                 )
 
                 for pair_lo, pair_hi in microbatch_ranges:

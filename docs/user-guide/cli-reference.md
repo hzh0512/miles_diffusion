@@ -207,6 +207,9 @@ See [Dtype Control](../advanced/dtype-control.md).
 | `--diffusion-resolution-strategy-path` | str | – | Path to `(args, sample, seed) -> (height, width)`, called once per training prompt group. Eval always uses `--diffusion-height` / `--diffusion-width`, as does training when unset. See [mixed resolution](customization.md#--diffusion-resolution-strategy-path). |
 | `--diffusion-resolution-buckets` | `"HxW,HxW"` | – | Candidate sizes for `weighted_buckets`, height first. Each dimension must be a positive multiple of the model family's `resolution_granularity` (`16` for `qwen_image`, `32` for `h3`); an `h3` canvas must also be one its aspect-ratio presets render (see [H3](../models/h3/h3.md)). |
 | `--diffusion-resolution-weights` | `"2,1,1"` | – | Relative sampling weights in bucket order, one per bucket. Omit for uniform sampling. |
+| `--diffusion-num-frames-strategy-path` | str | – | Path to `(args, sample, seed) -> num_frames`, called once per training prompt group after the resolution draw. Eval always uses `--diffusion-output-num-frames`, as does training when unset. See [mixed length](customization.md#--diffusion-num-frames-strategy-path). |
+| `--diffusion-num-frames-buckets` | `"96,120,192"` | – | Candidate frame counts for `weighted_num_frames`. The family checks each (`h3`: 4 to 15 s at 24 fps). |
+| `--diffusion-num-frames-weights` | `"2,1,1"` | – | Relative sampling weights for `--diffusion-num-frames-buckets`, one per bucket. Omit for uniform sampling. |
 | `--rollout-return-full-trajectory` | flag | off | Ask the engine for the whole denoising trajectory instead of only the steps the step strategy requests. The train tensors are identical; kept for debugging and A/B runs. |
 | `--diffusion-log-prob-no-const` | flag | off | Drop log-prob constants on the engine (pairs with the CPS backend). Forced on for `cps` / `ode`. |
 | `--diffusion-generator-device` | str | `cuda` | |

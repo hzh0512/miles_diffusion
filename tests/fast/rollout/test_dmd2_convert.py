@@ -11,7 +11,8 @@
       denoising_env, sample_index, prompt; rewards are ignored
     A trajectory that did not stop at its first returned step is rejected, and so are streams stopped at
     different steps.
-    Under a resolution strategy a pair carries its sample's (height, width) as resolution; otherwise none.
+    Under a resolution strategy a pair carries its sample's (height, width) as resolution, under
+    --diffusion-num-frames-buckets its frame count as num_frames; otherwise neither.
 """
 
 from tests.ci.ci_register import register_cpu_ci
@@ -116,6 +117,16 @@ def test_a_pair_carries_its_drawn_resolution():
     assert pairs[0]["resolution"] == (1344, 768)
     # a fixed-resolution run writes no label
     assert "resolution" not in pairs[1]
+
+
+def test_a_pair_carries_its_drawn_frame_count():
+    drawn, fixed = _stopped_sample(10, 1), _stopped_sample(11, 2)
+    drawn.num_frames = 192
+
+    pairs = expand_samples_to_train_pairs(VISUAL_ONLY, [drawn, fixed], [0.0, 0.0], [0.0, 0.0])["train_data"]
+
+    assert pairs[0]["num_frames"] == 192 and "resolution" not in pairs[0]
+    assert "num_frames" not in pairs[1]
 
 
 def test_the_conversion_declares_that_it_labels_its_pairs():

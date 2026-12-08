@@ -25,6 +25,7 @@ from miles.utils.types import (
 __all__ = [
     "apply_rollout_image_response",
     "generated_output_hw",
+    "generated_output_num_frames",
     "check_generated_resolution",
     "RolloutImageResponseParserActor",
 ]
@@ -54,6 +55,14 @@ def _store_deserialize_func(ref, deserialize_func: Callable[[Any], torch.Tensor 
         return deserialize_func(value)
 
     return deserialize
+
+
+def generated_output_num_frames(shape: Sequence[int]) -> int:
+    """Return the frame count of a CHW/HWC (one frame) or CFHW/FHWC output shape."""
+    first_is_channel, _ = _channel_ends(shape)
+    if len(shape) == 3:
+        return 1
+    return int(shape[1] if first_is_channel else shape[0])
 
 
 def generated_output_hw(shape: Sequence[int]) -> tuple[int, int]:

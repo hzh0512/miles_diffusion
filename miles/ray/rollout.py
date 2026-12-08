@@ -806,13 +806,18 @@ def compute_metrics_from_samples(args, samples):
 
 
 def _compute_resolution_metrics(samples: list[Sample], raw_rewards: list[float]) -> dict[str, float]:
-    """Per-resolution mean reward and sample count for samples with strategy-drawn sizes."""
-    sized = [(s, r) for s, r in zip(samples, raw_rewards, strict=True) if s.height is not None and s.width is not None]
+    """Per-resolution and per-frame-count mean reward and sample count for samples whose shape was drawn."""
+    scored = list(zip(samples, raw_rewards, strict=True))
     log_dict: dict[str, float] = {}
-    for resolution, pairs in group_by(sized, lambda pair: f"{pair[0].height}x{pair[0].width}").items():
-        rewards = [reward for _, reward in pairs]
-        log_dict[f"rollout/resolution/{resolution}_reward_mean"] = sum(rewards) / len(rewards)
-        log_dict[f"rollout/resolution/{resolution}_num_samples"] = len(rewards)
+    for prefix, label in (
+        ("rollout/resolution", lambda s: None if s.height is None or s.width is None else f"{s.height}x{s.width}"),
+        ("rollout/num_frames", lambda s: s.num_frames),
+    ):
+        labeled = [(s, r) for s, r in scored if label(s) is not None]
+        for value, pairs in group_by(labeled, lambda pair, label=label: label(pair[0])).items():
+            rewards = [reward for _, reward in pairs]
+            log_dict[f"{prefix}/{value}_reward_mean"] = sum(rewards) / len(rewards)
+            log_dict[f"{prefix}/{value}_num_samples"] = len(rewards)
     return log_dict
 
 
